@@ -1,0 +1,204 @@
+version: "3.8"
+
+services:
+
+  # ─── API Gateway ────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: api-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      code-fetch-service:
+        condition: service_healthy
+      analysis-service:
+        condition: service_healthy
+      migration-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+    networks:
+      - abap-network
+
+  # ─── Message Queue ───────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - abap-network
+
+  # ─── Code Fetch Service ──────────────────────────────────────────
+  code-fetch-db:
+    image: postgres:15-alpine
+    container_name: code-fetch-db
+    environment:
+      POSTGRES_DB: code_fetch_db
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - code-fetch-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-admin} -d code_fetch_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - abap-network
+
+  code-fetch-service:
+    build: ./services/code-fetch-service
+    image: ${DOCKER_USERNAME:-myuser}/code-fetch-service:1.0.0
+    container_name: code-fetch-service
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-admin}:${DB_PASSWORD:-secret}@code-fetch-db:5432/code_fetch_db
+    depends_on:
+      code-fetch-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - abap-network
+
+  # ─── Analysis Service ────────────────────────────────────────────
+  analysis-db:
+    image: postgres:15-alpine
+    container_name: analysis-db
+    environment:
+      POSTGRES_DB: analysis_db
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - analysis-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-admin} -d analysis_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - abap-network
+
+  analysis-service:
+    build: ./services/analysis-service
+    image: ${DOCKER_USERNAME:-myuser}/analysis-service:1.0.0
+    container_name: analysis-service
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-admin}:${DB_PASSWORD:-secret}@analysis-db:5432/analysis_db
+    depends_on:
+      analysis-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8002/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - abap-network
+
+  # ─── Migration Service ───────────────────────────────────────────
+  migration-db:
+    image: postgres:15-alpine
+    container_name: migration-db
+    environment:
+      POSTGRES_DB: migration_db
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - migration-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-admin} -d migration_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - abap-network
+
+  migration-service:
+    build: ./services/migration-service
+    image: ${DOCKER_USERNAME:-myuser}/migration-service:1.0.0
+    container_name: migration-service
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-admin}:${DB_PASSWORD:-secret}@migration-db:5432/migration_db
+      ANALYSIS_SERVICE_URL: http://analysis-service:8002
+      CODE_FETCH_SERVICE_URL: http://code-fetch-service:8001
+      CODE_FETCH_GRPC_HOST: code-fetch-service:50051
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      migration-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      code-fetch-service:
+        condition: service_healthy
+      analysis-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8003/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - abap-network
+
+  # ─── Notification Service ────────────────────────────────────────
+  notification-db:
+    image: postgres:15-alpine
+    container_name: notification-db
+    environment:
+      POSTGRES_DB: notification_db
+      POSTGRES_USER: ${DB_USER:-admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-admin} -d notification_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - abap-network
+
+  notification-service:
+    build: ./services/notification-service
+    image: ${DOCKER_USERNAME:-myuser}/notification-service:1.0.0
+    container_name: notification-service
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-admin}:${DB_PASSWORD:-secret}@notification-db:5432/notification_db
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      notification-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8004/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - abap-network
+
+networks:
+  abap-network:
+    driver: bridge
+
+volumes:
+  code-fetch-data:
+  analysis-data:
+  migration-data:
+  notification-data:

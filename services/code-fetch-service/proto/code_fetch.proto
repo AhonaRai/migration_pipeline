@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package codefetch;
+
+// CodeFetchService exposes ABAP source objects over gRPC.
+// Used by migration-service for efficient binary retrieval (vs REST).
+service CodeFetchService {
+  rpc GetObject (ObjectRequest) returns (ABAPObject);
+}
+
+message ObjectRequest {
+  int32 object_id = 1;
+}
+
+message ABAPObject {
+  int32  id          = 1;
+  string object_name = 2;
+  string object_type = 3;
+  string source_code = 4;
+  string status      = 5;
+}

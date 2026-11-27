@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-fetch-db
+  namespace: abap-migration
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: code-fetch-db
+  template:
+    metadata:
+      labels:
+        app: code-fetch-db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          env:
+            - name: POSTGRES_DB
+              value: code_fetch_db
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: code-fetch-storage
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+      volumes:
+        - name: code-fetch-storage
+          persistentVolumeClaim:
+            claimName: code-fetch-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: code-fetch-pvc
+  namespace: abap-migration
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-fetch-db
+  namespace: abap-migration
+spec:
+  selector:
+    app: code-fetch-db
+  ports:
+    - port: 5432
+      targetPort: 5432

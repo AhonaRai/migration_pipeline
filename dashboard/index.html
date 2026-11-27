@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ABAP Migration Pipeline — Live Dashboard</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+  header { background: #1a1d2e; border-bottom: 1px solid #2d3748; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; }
+  header h1 { font-size: 1.3rem; font-weight: 600; color: #fff; }
+  header span { font-size: 0.8rem; color: #718096; }
+
+  .main { padding: 28px 32px; display: grid; gap: 24px; }
+
+  /* ── Section titles ── */
+  .section-title { font-size: 0.72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #718096; margin-bottom: 12px; }
+
+  /* ── Architecture flow ── */
+  .arch { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 24px; }
+  .flow { display: flex; align-items: center; gap: 0; flex-wrap: wrap; justify-content: center; }
+  .flow-box { background: #2d3748; border: 2px solid #4a5568; border-radius: 10px; padding: 14px 18px; text-align: center; min-width: 120px; position: relative; }
+  .flow-box.gateway { border-color: #667eea; background: #2d3151; }
+  .flow-box.queue   { border-color: #f6ad55; background: #332a1a; }
+  .flow-box.svc     { border-color: #48bb78; background: #1a2e22; }
+  .flow-box .label  { font-size: 0.75rem; font-weight: 700; color: #a0aec0; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .05em; }
+  .flow-box .name   { font-size: 0.9rem; font-weight: 600; }
+  .flow-box .port   { font-size: 0.7rem; color: #718096; margin-top: 2px; }
+  .flow-box .dot    { width: 8px; height: 8px; border-radius: 50%; background: #48bb78; display: inline-block; margin-right: 5px; animation: pulse 2s infinite; }
+  .flow-box .dot.red { background: #fc8181; animation: none; }
+  .flow-box .dot.gray { background: #718096; animation: none; }
+  .arrow { font-size: 1.4rem; color: #4a5568; padding: 0 6px; }
+  .arrow.async { color: #f6ad55; }
+  .arrow-label { font-size: 0.65rem; color: #718096; display: block; text-align: center; }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+
+  /* ── Service cards grid ── */
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  @media(max-width:900px){ .cards { grid-template-columns: repeat(2,1fr); } }
+  .card { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 20px; }
+  .card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .card-icon { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; }
+  .card-title { font-size: 0.85rem; font-weight: 600; }
+  .card-sub   { font-size: 0.7rem; color: #718096; }
+  .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 0.72rem; font-weight: 600; padding: 3px 10px; border-radius: 20px; }
+  .status-badge.healthy  { background: #1a2e22; color: #48bb78; }
+  .status-badge.degraded { background: #332a1a; color: #f6ad55; }
+  .status-badge.down     { background: #2d1515; color: #fc8181; }
+  .card-stat { margin-top: 12px; font-size: 0.75rem; color: #718096; }
+  .card-stat strong { color: #e2e8f0; font-size: 1.1rem; display: block; }
+
+  /* ── Circuit breaker ── */
+  .breaker-panel { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 20px; }
+  .breaker-visual { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+  .breaker-state { font-size: 1.5rem; font-weight: 800; padding: 10px 24px; border-radius: 10px; min-width: 130px; text-align: center; transition: all .4s; }
+  .breaker-state.closed   { background: #1a2e22; color: #48bb78; border: 2px solid #48bb78; }
+  .breaker-state.open     { background: #2d1515; color: #fc8181; border: 2px solid #fc8181; animation: blink .8s step-end infinite; }
+  .breaker-state.half-open{ background: #332a1a; color: #f6ad55; border: 2px solid #f6ad55; }
+  @keyframes blink { 50%{opacity:.5} }
+  .breaker-meter { flex: 1; }
+  .meter-label { font-size: 0.72rem; color: #718096; margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .meter-bar { height: 8px; background: #2d3748; border-radius: 4px; overflow: hidden; }
+  .meter-fill { height: 100%; border-radius: 4px; transition: width .4s, background .4s; }
+  .meter-fill.low  { background: #48bb78; }
+  .meter-fill.mid  { background: #f6ad55; }
+  .meter-fill.high { background: #fc8181; }
+  .breaker-info { font-size: 0.72rem; color: #718096; margin-top: 8px; }
+
+  /* ── Migration panel ── */
+  .migrate-panel { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 20px; }
+  .obj-select { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; margin: 12px 0; }
+  .obj-btn { background: #2d3748; border: 1px solid #4a5568; color: #e2e8f0; border-radius: 8px; padding: 10px 8px; font-size: 0.75rem; cursor: pointer; text-align: left; transition: all .2s; }
+  .obj-btn:hover { border-color: #667eea; background: #2d3151; }
+  .obj-btn.selected { border-color: #667eea; background: #2d3151; }
+  .obj-btn .obj-type { font-size: 0.65rem; color: #718096; display: block; }
+  .run-btn { background: #667eea; color: #fff; border: none; border-radius: 8px; padding: 10px 24px; font-weight: 700; cursor: pointer; font-size: 0.85rem; transition: background .2s; }
+  .run-btn:hover { background: #5a67d8; }
+  .run-btn:disabled { background: #4a5568; cursor: not-allowed; }
+  .result-box { background: #0f1117; border: 1px solid #2d3748; border-radius: 8px; padding: 14px; margin-top: 12px; min-height: 80px; font-size: 0.78rem; display: none; }
+  .result-box.show { display: block; }
+  .finding { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid #2d3748; }
+  .finding:last-child { border-bottom: none; }
+  .sev { font-size: 0.65rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+  .sev.HIGH   { background: #2d1515; color: #fc8181; }
+  .sev.MEDIUM { background: #332a1a; color: #f6ad55; }
+  .sev.LOW    { background: #1a2314; color: #68d391; }
+  .step-flow { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
+  .step { font-size: 0.7rem; padding: 4px 10px; border-radius: 20px; background: #2d3748; color: #718096; }
+  .step.done { background: #1a2e22; color: #48bb78; }
+  .step.active { background: #2d3151; color: #90cdf4; animation: pulse 1s infinite; }
+  .step.error  { background: #2d1515; color: #fc8181; }
+
+  /* ── Notifications ── */
+  .notif-panel { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 20px; }
+  .notif-list { margin-top: 12px; display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
+  .notif-item { background: #0f1117; border-left: 3px solid #48bb78; border-radius: 0 8px 8px 0; padding: 10px 14px; font-size: 0.78rem; }
+  .notif-item.failed { border-left-color: #fc8181; }
+  .notif-item .notif-title { font-weight: 600; color: #e2e8f0; }
+  .notif-item .notif-meta  { color: #718096; font-size: 0.7rem; margin-top: 2px; }
+  .notif-empty { color: #718096; font-size: 0.8rem; text-align: center; padding: 20px; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media(max-width:800px){ .two-col { grid-template-columns: 1fr; } }
+
+  .refresh-note { font-size: 0.7rem; color: #4a5568; text-align: right; margin-top: 4px; }
+
+  /* ── Code diff viewer ── */
+  .diff-panel { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; padding: 20px; display: none; }
+  .diff-panel.show { display: block; }
+  .diff-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .diff-col h4 { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
+  .diff-col h4.orig { color: #fc8181; }
+  .diff-col h4.migr { color: #68d391; }
+  pre { background: #0f1117; border-radius: 8px; padding: 12px; font-size: 0.7rem; overflow: auto; max-height: 240px; white-space: pre-wrap; word-break: break-all; color: #cbd5e0; border: 1px solid #2d3748; }
+  .todo-line { color: #f6ad55; }
+
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+  @media(max-width:900px){ .grid-3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ ABAP Migration Pipeline — Live Dashboard</h1>
+  <span id="last-refresh">Refreshing every 3s…</span>
+</header>
+
+<div class="main">
+
+  <!-- Architecture Flow -->
+  <div class="arch">
+    <div class="section-title">Architecture — How the services connect</div>
+    <div class="flow">
+      <div class="flow-box gateway">
+        <div class="label">Entry point</div>
+        <div class="name">🌐 API Gateway</div>
+        <div class="port">NGINX · port 80</div>
+      </div>
+      <div class="arrow">→<span class="arrow-label">routes</span></div>
+      <div class="flow-box svc">
+        <div class="label">Service 1</div>
+        <div class="name"><span class="dot" id="dot-fetch"></span>Code Fetch</div>
+        <div class="port">:8001</div>
+      </div>
+      <div class="arrow">↕<span class="arrow-label">REST sync</span></div>
+      <div class="flow-box svc">
+        <div class="label">Service 3 (brain)</div>
+        <div class="name"><span class="dot" id="dot-mig"></span>Migration</div>
+        <div class="port">:8003 · 2 replicas</div>
+      </div>
+      <div class="arrow">↕<span class="arrow-label">REST + CB</span></div>
+      <div class="flow-box svc">
+        <div class="label">Service 2</div>
+        <div class="name"><span class="dot" id="dot-analysis"></span>Analysis</div>
+        <div class="port">:8002</div>
+      </div>
+      <div class="arrow async">⇢<span class="arrow-label">async queue</span></div>
+      <div class="flow-box queue">
+        <div class="label">Message Queue</div>
+        <div class="name">🐇 RabbitMQ</div>
+        <div class="port">migration_events</div>
+      </div>
+      <div class="arrow async">⇢<span class="arrow-label">consumes</span></div>
+      <div class="flow-box svc">
+        <div class="label">Service 4</div>
+        <div class="name"><span class="dot" id="dot-notif"></span>Notification</div>
+        <div class="port">:8004</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Service Health Cards -->
+  <div>
+    <div class="section-title">Service Health</div>
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon" style="background:#1a2e22">📦</div>
+          <div>
+            <div class="card-title">Code Fetch Service</div>
+            <div class="card-sub">ABAP object library</div>
+          </div>
+        </div>
+        <div id="badge-fetch" class="status-badge healthy"><span>●</span> Checking…</div>
+        <div class="card-stat">Objects stored<strong id="stat-objects">—</strong></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon" style="background:#1a2314">🔍</div>
+          <div>
+            <div class="card-title">Analysis Service</div>
+            <div class="card-sub">ATC rule engine</div>
+          </div>
+        </div>
+        <div id="badge-analysis" class="status-badge healthy"><span>●</span> Checking…</div>
+        <div class="card-stat">Findings stored<strong id="stat-findings">—</strong></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon" style="background:#2d2151">⚙️</div>
+          <div>
+            <div class="card-title">Migration Service</div>
+            <div class="card-sub">Orchestrator · 2 replicas</div>
+          </div>
+        </div>
+        <div id="badge-migration" class="status-badge healthy"><span>●</span> Checking…</div>
+        <div class="card-stat">Jobs completed<strong id="stat-jobs">—</strong></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon" style="background:#2d2a1a">🔔</div>
+          <div>
+            <div class="card-title">Notification Service</div>
+            <div class="card-sub">Async event consumer</div>
+          </div>
+        </div>
+        <div id="badge-notification" class="status-badge healthy"><span>●</span> Checking…</div>
+        <div class="card-stat">Notifications received<strong id="stat-notifs">—</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Circuit Breaker + Migrate -->
+  <div class="two-col">
+
+    <!-- Circuit Breaker -->
+    <div class="breaker-panel">
+      <div class="section-title">Circuit Breaker — Analysis Service Protection</div>
+      <div class="breaker-visual">
+        <div id="cb-state" class="breaker-state closed">CLOSED</div>
+        <div class="breaker-meter">
+          <div class="meter-label">
+            <span>Failure count</span>
+            <span id="cb-count-label">0 / 3</span>
+          </div>
+          <div class="meter-bar"><div id="cb-bar" class="meter-fill low" style="width:0%"></div></div>
+          <div class="breaker-info" id="cb-info">System healthy. Full analysis running.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Run Migration -->
+    <div class="migrate-panel">
+      <div class="section-title">Run a Migration</div>
+      <div class="obj-select">
+        <button class="obj-btn selected" onclick="selectObj(1,this)">
+          <span class="obj-type">REPORT</span>Z_LEGACY_REPORT
+        </button>
+        <button class="obj-btn" onclick="selectObj(2,this)">
+          <span class="obj-type">CLASS</span>ZCL_LEGACY_PROCESSOR
+        </button>
+        <button class="obj-btn" onclick="selectObj(3,this)">
+          <span class="obj-type">FUNCTION</span>Z_UTILITY_FM
+        </button>
+        <button class="obj-btn" onclick="selectObj(4,this)">
+          <span class="obj-type">REPORT</span>Z_DATA_MIGRATOR
+        </button>
+      </div>
+      <button class="run-btn" id="run-btn" onclick="runMigration()">▶ Run Migration</button>
+      <div class="step-flow" id="steps">
+        <div class="step" id="s1">1. Fetch Code</div>
+        <div class="step" id="s2">2. ATC Analysis</div>
+        <div class="step" id="s3">3. Transform</div>
+        <div class="step" id="s4">4. Save Job</div>
+        <div class="step" id="s5">5. Notify (async)</div>
+      </div>
+      <div class="result-box" id="result-box"></div>
+    </div>
+  </div>
+
+  <!-- Code Diff -->
+  <div class="diff-panel" id="diff-panel">
+    <div class="section-title">Code Transformation — Before vs After</div>
+    <div class="diff-cols">
+      <div class="diff-col">
+        <h4 class="orig">⛔ Original ABAP (Legacy / ECC)</h4>
+        <pre id="orig-code"></pre>
+      </div>
+      <div class="diff-col">
+        <h4 class="migr">✅ Migrated ABAP (S/4HANA ready)</h4>
+        <pre id="migr-code"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notifications -->
+  <div class="notif-panel">
+    <div class="section-title">Notifications — Received via RabbitMQ (async)</div>
+    <div class="notif-list" id="notif-list">
+      <div class="notif-empty">No notifications yet. Run a migration above.</div>
+    </div>
+    <div class="refresh-note">Auto-refreshes every 3 seconds</div>
+  </div>
+
+</div>
+
+<script>
+const BASE = 'http://localhost';
+let selectedObj = 1;
+let running = false;
+
+function selectObj(id, btn) {
+  selectedObj = id;
+  document.querySelectorAll('.obj-btn').forEach(b => b.classList.remove('selected'));
+  btn.classList.add('selected');
+}
+
+async function safeFetch(url) {
+  try { const r = await fetch(url); return r.ok ? r.json() : null; }
+  catch { return null; }
+}
+
+function setBadge(id, status) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = 'status-badge ' + (status === 'healthy' ? 'healthy' : 'down');
+  el.innerHTML = `<span>●</span> ${status === 'healthy' ? 'Healthy' : 'Down'}`;
+}
+
+function setDot(id, status) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = 'dot' + (status === 'healthy' ? '' : ' red');
+}
+
+async function refreshHealth() {
+  const fetch_h = await safeFetch(`${BASE}/fetch/health`);
+  const analysis_h = await safeFetch(`${BASE}/analysis/health`);
+  const mig_h = await safeFetch(`${BASE}/migration/health`);
+  const notif_h = await safeFetch(`${BASE}/notification/health`);
+
+  setBadge('badge-fetch', fetch_h?.status);
+  setBadge('badge-analysis', analysis_h?.status);
+  setBadge('badge-migration', mig_h?.status);
+  setBadge('badge-notification', notif_h?.status);
+
+  setDot('dot-fetch', fetch_h?.status);
+  setDot('dot-analysis', analysis_h?.status);
+  setDot('dot-mig', mig_h?.status);
+  setDot('dot-notif', notif_h?.status);
+
+  // Circuit breaker
+  const cb = mig_h?.circuit_breaker;
+  if (cb) {
+    const stateEl = document.getElementById('cb-state');
+    const barEl   = document.getElementById('cb-bar');
+    const infoEl  = document.getElementById('cb-info');
+    const labelEl = document.getElementById('cb-count-label');
+    stateEl.className = 'breaker-state ' + cb.state.replace('-','').replace('_','-');
+    stateEl.textContent = cb.state.toUpperCase().replace('_','-');
+    const pct = (cb.fail_count / cb.fail_max) * 100;
+    barEl.style.width = pct + '%';
+    barEl.className = 'meter-fill ' + (pct === 0 ? 'low' : pct < 100 ? 'mid' : 'high');
+    labelEl.textContent = `${cb.fail_count} / ${cb.fail_max}`;
+    if (cb.state === 'closed') infoEl.textContent = 'System healthy. Full analysis running.';
+    else if (cb.state === 'open') infoEl.textContent = `Breaker OPEN. Fallback active. Resets in ~${cb.reset_timeout}s after next request.`;
+    else infoEl.textContent = 'Half-open: probing recovery…';
+  }
+
+  // Stats
+  const objs = await safeFetch(`${BASE}/fetch/objects`);
+  if (objs) document.getElementById('stat-objects').textContent = objs.length;
+
+  const findings = await safeFetch(`${BASE}/analysis/findings`);
+  if (findings) document.getElementById('stat-findings').textContent = findings.length;
+
+  const jobs = await safeFetch(`${BASE}/migration/jobs`);
+  if (jobs) document.getElementById('stat-jobs').textContent = jobs.length;
+
+  document.getElementById('last-refresh').textContent = `Last refreshed: ${new Date().toLocaleTimeString()}`;
+}
+
+async function refreshNotifications() {
+  const notifs = await safeFetch(`${BASE}/notification/notifications`);
+  const list = document.getElementById('notif-list');
+  if (!notifs || notifs.length === 0) {
+    list.innerHTML = '<div class="notif-empty">No notifications yet. Run a migration above.</div>';
+    document.getElementById('stat-notifs').textContent = '0';
+    return;
+  }
+  document.getElementById('stat-notifs').textContent = notifs.length;
+  list.innerHTML = notifs.map(n => `
+    <div class="notif-item ${n.status === 'FAILED' ? 'failed' : ''}">
+      <div class="notif-title">${n.status === 'COMPLETED' ? '✅' : '❌'} Job #${n.job_id} — ${n.object_name}</div>
+      <div class="notif-meta">${n.message} · via RabbitMQ</div>
+    </div>`).join('');
+}
+
+function setStep(id, state) {
+  const el = document.getElementById(id);
+  if (el) el.className = 'step ' + state;
+}
+
+function resetSteps() {
+  ['s1','s2','s3','s4','s5'].forEach(s => setStep(s, ''));
+}
+
+async function runMigration() {
+  if (running) return;
+  running = true;
+  resetSteps();
+  const btn = document.getElementById('run-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Running…';
+  const result = document.getElementById('result-box');
+  result.className = 'result-box show';
+  result.innerHTML = '<span style="color:#718096">Starting migration…</span>';
+
+  setStep('s1', 'active');
+  await sleep(400);
+  setStep('s1', 'done');
+  setStep('s2', 'active');
+  await sleep(400);
+
+  let data;
+  try {
+    const resp = await fetch(`${BASE}/migration/migrate`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({object_id: selectedObj})
+    });
+    data = await resp.json();
+  } catch(e) {
+    result.innerHTML = `<span style="color:#fc8181">Error: ${e.message}</span>`;
+    btn.disabled = false; btn.textContent = '▶ Run Migration';
+    running = false; return;
+  }
+
+  if (data.analysis_fallback) {
+    setStep('s2', 'error');
+  } else {
+    setStep('s2', 'done');
+  }
+  setStep('s3', 'active');
+  await sleep(300);
+  setStep('s3', 'done');
+  setStep('s4', 'active');
+  await sleep(200);
+  setStep('s4', 'done');
+  setStep('s5', 'active');
+  await sleep(600);
+  setStep('s5', 'done');
+
+  // Show findings
+  const findings = data.analysis_fallback ? [] : (await safeFetch(`${BASE}/analysis/findings/${selectedObj}`) || {findings:[]}).findings || [];
+  const sevColor = data.severity === 'HIGH' ? '#fc8181' : data.severity === 'MEDIUM' ? '#f6ad55' : '#68d391';
+
+  result.innerHTML = `
+    <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <span style="font-weight:700;color:#e2e8f0">Job #${data.id} — ${data.object_name}</span>
+      <span style="color:#48bb78;font-size:.75rem">✅ ${data.status}</span>
+      ${data.analysis_fallback ? '<span style="color:#f6ad55;font-size:.75rem">⚠ Circuit Breaker Fallback</span>' : ''}
+    </div>
+    <div style="font-size:.72rem;color:#718096;margin-bottom:8px">
+      Findings: <strong style="color:${sevColor}">${data.findings_count}</strong> &nbsp;|&nbsp;
+      Severity: <strong style="color:${sevColor}">${data.analysis_fallback ? 'UNKNOWN (fallback)' : (findings[0]?.severity || 'CLEAN')}</strong> &nbsp;|&nbsp;
+      S/4HANA Compatible: <strong style="color:${data.s4hana_compatible === false ? '#fc8181' : '#48bb78'}">${data.analysis_fallback ? '?' : data.s4hana_compatible}</strong>
+    </div>
+    ${findings.map(f => `
+      <div class="finding">
+        <span class="sev ${f.severity}">${f.severity}</span>
+        <span style="color:#cbd5e0">${f.finding} <span style="color:#718096">(${f.occurrences}×)</span></span>
+      </div>`).join('')}
+    ${findings.length === 0 && !data.analysis_fallback ? '<div style="color:#48bb78;font-size:.78rem">No findings — code is S/4HANA compatible ✓</div>' : ''}
+  `;
+
+  // Show diff
+  if (data.original_code && data.migrated_code) {
+    document.getElementById('diff-panel').className = 'diff-panel show';
+    document.getElementById('orig-code').textContent = data.original_code;
+    const migrEl = document.getElementById('migr-code');
+    migrEl.innerHTML = data.migrated_code.split('\n').map(line =>
+      line.includes('TODO(S4H') ? `<span class="todo-line">${escHtml(line)}</span>` : escHtml(line)
+    ).join('\n');
+  }
+
+  btn.disabled = false;
+  btn.textContent = '▶ Run Migration';
+  running = false;
+  await refreshNotifications();
+  await refreshHealth();
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Auto refresh
+async function refresh() {
+  await refreshHealth();
+  await refreshNotifications();
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

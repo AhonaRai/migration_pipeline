@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: migration-service
+  namespace: abap-migration
+spec:
+  replicas: 2    # 2 replicas — used for Kubernetes self-healing demo
+  selector:
+    matchLabels:
+      app: migration-service
+  template:
+    metadata:
+      labels:
+        app: migration-service
+    spec:
+      containers:
+        - name: migration-service
+          image: ahona2003/migration-service:1.0.0
+          ports:
+            - containerPort: 8003
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://$(DB_USER):$(DB_PASSWORD)@migration-db:5432/migration_db"
+            - name: ANALYSIS_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ANALYSIS_SERVICE_URL
+            - name: CODE_FETCH_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: CODE_FETCH_SERVICE_URL
+            - name: CODE_FETCH_GRPC_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: CODE_FETCH_GRPC_HOST
+            - name: RABBITMQ_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: RABBITMQ_HOST
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: migration-service
+  namespace: abap-migration
+spec:
+  selector:
+    app: migration-service
+  ports:
+    - port: 8003
+      targetPort: 8003

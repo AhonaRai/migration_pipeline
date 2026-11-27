@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: abap-migration
+data:
+  ANALYSIS_SERVICE_URL: "http://analysis-service:8002"
+  CODE_FETCH_SERVICE_URL: "http://code-fetch-service:8001"
+  CODE_FETCH_GRPC_HOST: "code-fetch-service:50051"
+  RABBITMQ_HOST: "rabbitmq"
