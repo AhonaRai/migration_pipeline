@@ -3,6 +3,8 @@
 **BITS Pilani, Work Integrated Learning Programme**
 **Scalable Services — Assignment 2**
 
+Ahona Bhattacharyya (93055) | Shreya Gupta (93060) | Shuvechha Nandi (93059)
+
 ---
 
 ## 1. Domain and Objectives
@@ -47,58 +49,27 @@ The domain chosen for this assignment is an **automated ABAP S/4HANA migration p
 
 ### 3.1 Architecture Diagram
 
-```
-                           ┌──────────────────────┐
-   External Clients        │     API Gateway       │
-   ──────────────────────► │  NGINX (port 80)      │
-                           └──────────┬────────────┘
-                /fetch/*    /analysis/*  /migration/*  /notification/*
-                   │            │            │               │
-              REST(sync)  REST(sync)   REST(sync)     REST(sync)
-                   │            │            │               │
-         ┌─────────▼──┐  ┌──────▼──┐  ┌────▼──────┐  ┌────▼──────────┐
-         │ Code Fetch  │  │Analysis │  │ Migration │  │ Notification  │
-         │  Service   │  │ Service │  │  Service  │  │   Service     │
-         │ :8001/:50051│  │  :8002  │  │   :8003   │  │   :8004       │
-         └─────────┬──┘  └──────┬──┘  └────┬──────┘  └────┬──────────┘
-                   │            │           │               │
-                postgres     postgres       │            postgres
-              code_fetch_db  analysis_db    │         notification_db
-                                            │
-                                       gRPC ────────►  code-fetch-service:50051
-                                       (binary protocol, .proto contract)
-                                            │
-                                       REST(sync) ─►  analysis-service
-                                       (via circuit breaker)
-                                            │
-                                       Async ──────►  RabbitMQ
-                                                    (migration_events queue)
-                                                           │
-                                                     consumed by
-                                                   notification-service
-                                            │
-                                         postgres
-                                       migration_db
-```
+![ABAP Migration Pipeline Architecture](architecture.png)
+
 
 ### 3.2 Service Table
 
-| # | Service | Responsibility | Tech Stack | Own Data Store | Key Endpoints |
-|---|---|---|---|---|---|
-| 1 | code-fetch-service | Store and serve ABAP source objects by ID | FastAPI, PostgreSQL, SQLAlchemy | `code_fetch_db` | `GET /objects`, `GET /objects/{id}`, `POST /objects`, `GET /health` |
-| 2 | analysis-service | Run ATC compliance rules against ABAP source code and return a findings report | FastAPI, PostgreSQL, SQLAlchemy, regex rule engine | `analysis_db` | `POST /analyze`, `GET /findings`, `GET /findings/{object_id}`, `GET /health` |
-| 3 | migration-service | Orchestrate the migration workflow: fetch code via gRPC, call analysis via REST (with circuit breaker), apply transformations, publish event via AMQP | FastAPI, PostgreSQL, SQLAlchemy, grpcio, httpx, pybreaker, pika | `migration_db` | `POST /migrate`, `GET /jobs`, `GET /jobs/{id}`, `GET /circuit-breaker/status`, `GET /health` |
-| 4 | notification-service | Consume migration events from RabbitMQ and persist human-readable notifications | FastAPI, PostgreSQL, SQLAlchemy, pika (background consumer thread) | `notification_db` | `GET /notifications`, `GET /notifications/{id}`, `GET /notifications/job/{job_id}`, `GET /health` |
+| # | Service | Responsibility | Data Store | Key Endpoints |
+|---|---|---|---|---|
+| 1 | code-fetch-service | Store and serve ABAP source objects by ID | code\_fetch\_db | GET /objects, GET /objects/{id}, POST /objects, GET /health |
+| 2 | analysis-service | Run ATC compliance rules and return a findings report | analysis\_db | POST /analyze, GET /findings, GET /findings/{object\_id}, GET /health |
+| 3 | migration-service | Orchestrate the pipeline: gRPC fetch, REST analysis, AMQP publish, apply code transformations | migration\_db | POST /migrate, GET /jobs/{id}, GET /circuit-breaker/status, GET /health |
+| 4 | notification-service | Consume migration events from RabbitMQ and persist notifications | notification\_db | GET /notifications, GET /notifications/{id}, GET /health |
 
 ### 3.3 Communication Table
 
-| From → To | Protocol | Sync / Async | Why This Choice | Behaviour on Failure |
+| From → To | Protocol | Sync / Async | Why | On Failure |
 |---|---|---|---|---|
-| API Gateway → any service | REST / HTTP proxy | Synchronous | Client needs an immediate response to its HTTP request; NGINX proxies with no business logic | NGINX returns 502 Bad Gateway if upstream is down |
-| migration-service → code-fetch-service | gRPC (Protocol Buffers over HTTP/2) | Synchronous | Fetching source code is an internal call with a fixed schema (object ID in, source code out). gRPC enforces a strict `.proto` contract, uses binary serialisation (smaller payload than JSON), and runs over HTTP/2 (multiplexed, no head-of-line blocking). The schema is compiled into Python stubs at Docker build time — client/server contract drift is caught at build time, not at runtime | gRPC `StatusCode.NOT_FOUND` → HTTP 404 to client; network error → HTTP 503; job is not created |
-| migration-service → analysis-service | REST (httpx POST) via pybreaker | Synchronous with circuit breaker | Analysis result is needed to populate the findings count; synchronous keeps the job result consistent in one transaction | Circuit breaker: after 3 failures the breaker opens, fallback returns `findings_count=0, severity=UNKNOWN`, job is still saved as COMPLETED with `analysis_fallback=true` |
-| migration-service → RabbitMQ | AMQP publish (pika) | Asynchronous | Notification delivery does not need to block the migration response; services stay independent; a slow/unavailable consumer does not delay migrations | publish errors are caught and logged; migration job status is unaffected |
-| notification-service ← RabbitMQ | AMQP consume (pika, background thread) | Asynchronous | Consumer processes events at its own pace; messages are durable so none are lost if the service restarts | Consumer retries connection every 5 s; unprocessed messages remain in durable queue until redelivered; failed messages are nacked without requeue |
+| API Gateway → any service | REST (HTTP proxy) | Sync | Client needs an immediate response; NGINX proxies with no business logic | 502 Bad Gateway |
+| Migration → Code Fetch | gRPC (Protobuf / HTTP2) | Sync | Fixed schema call; .proto contract enforced at build time; binary more efficient than JSON | HTTP 404 (not found) or 503 (unavailable) |
+| Migration → Analysis | REST via pybreaker | Sync + Circuit Breaker | Result needed immediately; circuit breaker prevents cascade failure | After 3 failures: breaker opens, fallback returns findings\_count=0, job still completes |
+| Migration → RabbitMQ | AMQP publish (pika) | Async | Notification must not block migration response; services stay decoupled | Publish error logged; migration job unaffected |
+| Notification ← RabbitMQ | AMQP consume (pika) | Async | Consumer processes events at its own pace; durable queue survives restarts | Consumer retries every 5s; messages stay queued until delivered |
 
 ---
 
