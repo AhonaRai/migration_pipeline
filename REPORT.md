@@ -293,27 +293,22 @@ readinessProbe:
 
 4. **Recovery** — `docker compose start analysis-service`. After 30 s the breaker enters HALF-OPEN, probes the next call, succeeds, and transitions back to CLOSED. Subsequent migrations return full analysis results.
 
-**Screenshot A — System healthy (circuit breaker closed)**
+**System healthy (circuit breaker closed)**
 
-*[INSERT SCREENSHOT A HERE — showing terminal output of:*
-*`curl /migration/circuit-breaker/status` → `state: closed, fail_count: 0`*
-*`POST /migration/migrate` → `analysis_fallback: false, findings_count: 3`]*
 
----
-
-**Screenshot B — Circuit breaker open (fallback active)**
-
-*[INSERT SCREENSHOT B HERE — showing terminal output of:*
-*3 migration requests returning `analysis_fallback: true, findings_count: 0`*
-*`curl /migration/circuit-breaker/status` → `state: open, fail_count: 3`]*
+<img width="1694" height="406" alt="A" src="https://github.com/user-attachments/assets/7e26d122-6dca-4acb-bb36-7817af37f1fb" />
 
 ---
 
-**Screenshot C — Recovery (circuit breaker closed again)**
+**Circuit breaker open (fallback active)**
 
-*[INSERT SCREENSHOT C HERE — showing terminal output of:*
-*`curl /migration/circuit-breaker/status` → `state: closed`*
-*`POST /migration/migrate` → `analysis_fallback: false, findings_count: 3`]*
+<img width="1729" height="833" alt="B" src="https://github.com/user-attachments/assets/913606fb-4b13-4069-b040-3f4f88b8ac31" />
+
+---
+
+**Recovery (circuit breaker closed again)**
+<img width="1728" height="385" alt="C" src="https://github.com/user-attachments/assets/dd0b6c2e-cd32-4730-8a06-eb9b681c8b51" />
+
 
 ---
 
@@ -338,31 +333,27 @@ readinessProbe:
 
 **Explanation:** The Deployment controller maintains a ReplicaSet with `desiredReplicas: 2`. When pods are deleted, the ReplicaSet observes `actualReplicas: 0 < desiredReplicas: 2` and immediately schedules replacements. The liveness probe restarts a pod if its process crashes; the readiness probe removes it from Service load-balancing during startup. Together, these guarantee both automatic recovery and zero-downtime request routing.
 
-**Screenshot D — Before: 2 pods running**
+**Before: 2 pods running**
 
-*[INSERT SCREENSHOT D HERE — showing `kubectl get pods -n abap-migration`*
-*with both migration-service pods in `Running` state]*
-
----
-
-**Screenshot E — During: pod deletion and recreation**
-
-*[INSERT SCREENSHOT E HERE — showing `kubectl get pods -n abap-migration -w`*
-*with pods cycling through `Terminating → ContainerCreating`]*
+<img width="652" height="263" alt="D" src="https://github.com/user-attachments/assets/682cdd54-d98b-4bc8-99b8-cd54608a1752" />
 
 ---
 
-**Screenshot F — After: new pods running**
+**During: pod deletion and recreation**
 
-*[INSERT SCREENSHOT F HERE — showing `kubectl get pods -n abap-migration -w`*
-*with new pods reaching `Running` state]*
+<img width="1151" height="686" alt="E" src="https://github.com/user-attachments/assets/0e16989d-cd0f-406e-b755-d544359190df" />
 
 ---
 
-**Screenshot G — Traffic continuity confirmed**
+**After: new pods running**
 
-*[INSERT SCREENSHOT G HERE — showing `POST /migration/migrate` returning*
-*`status: COMPLETED` after self-healing, proving zero downtime]*
+<img width="554" height="120" alt="F" src="https://github.com/user-attachments/assets/2904ccef-d6f8-49ae-8fdf-1a91b26d5878" />
+
+---
+
+**Traffic continuity confirmed**
+
+<img width="572" height="498" alt="G" src="https://github.com/user-attachments/assets/ccd2141f-7c56-4533-831c-d793bed55023" />
 
 ---
 
@@ -386,4 +377,3 @@ The **NGINX API gateway** provides a single entry point, eliminates port managem
 
 ---
 
-*Report length: approximately 11 pages. All source code, Dockerfiles, Compose file, and Kubernetes manifests are included in the submission repository.*
