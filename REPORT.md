@@ -54,12 +54,12 @@ The domain chosen for this assignment is an **automated ABAP S/4HANA migration p
 
 ### 3.2 Service Table
 
-| # | Service | Responsibility | Data Store | Key Endpoints |
-|---|---|---|---|---|
-| 1 | code-fetch-service | Store and serve ABAP source objects by ID | code\_fetch\_db | GET /objects, GET /objects/{id}, POST /objects, GET /health |
-| 2 | analysis-service | Run ATC compliance rules and return a findings report | analysis\_db | POST /analyze, GET /findings, GET /findings/{object\_id}, GET /health |
-| 3 | migration-service | Orchestrate the pipeline: gRPC fetch, REST analysis, AMQP publish, apply code transformations | migration\_db | POST /migrate, GET /jobs/{id}, GET /circuit-breaker/status, GET /health |
-| 4 | notification-service | Consume migration events from RabbitMQ and persist notifications | notification\_db | GET /notifications, GET /notifications/{id}, GET /health |
+| # | Service | Responsibility | Tech Stack | Data Store | Key Endpoints |
+|---|---|---|---|---|---|
+| 1 | code-fetch-service | Store and serve ABAP source objects by ID | Python 3.12, FastAPI, grpcio (gRPC server on :50051) | code\_fetch\_db (PostgreSQL) | GET /objects, GET /objects/{id}, POST /objects, GET /health |
+| 2 | analysis-service | Run ATC compliance rules and return a findings report | Python 3.12, FastAPI | analysis\_db (PostgreSQL) | POST /analyze, GET /findings, GET /findings/{object\_id}, GET /health |
+| 3 | migration-service | Orchestrate the pipeline: gRPC fetch, REST analysis, AMQP publish, apply code transformations | Python 3.12, FastAPI, grpcio (client), httpx, pika, pybreaker | migration\_db (PostgreSQL) | POST /migrate, GET /jobs/{id}, GET /circuit-breaker/status, GET /health |
+| 4 | notification-service | Consume migration events from RabbitMQ and persist notifications | Python 3.12, FastAPI, pika (AMQP consumer) | notification\_db (PostgreSQL) | GET /notifications, GET /notifications/{id}, GET /health |
 
 ### 3.3 Communication Table
 
