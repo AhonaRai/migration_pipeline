@@ -132,7 +132,30 @@ The domain chosen for this assignment is an **automated ABAP S/4HANA migration p
 2. **Binary efficiency**: Protocol Buffers serialises the ABAP source code as binary — consistently smaller than JSON for text-heavy payloads.
 3. **Coverage**: the assignment requires demonstrating all three communication forms. gRPC is the most demonstrably distinct from REST (different wire format, different port, different toolchain).
 
-**Implementation**: code-fetch-service starts a gRPC server on port 50051 in a background thread (alongside its REST server on 8001). migration-service uses a generated stub to call `GetObject(object_id)`. The proto file lives in `services/*/proto/code_fetch.proto` and is compiled to `/app/generated/` during the Docker image build via `grpc_tools.protoc`.
+**Implementation**: code-fetch-service starts a gRPC server on port 50051 in a background thread (alongside its REST server on 8001). migration-service uses a generated stub to call `GetObject(object_id)`. The proto contract is:
+
+```proto
+syntax = "proto3";
+package codefetch;
+
+service CodeFetchService {
+  rpc GetObject (ObjectRequest) returns (ABAPObject);
+}
+
+message ObjectRequest {
+  int32 object_id = 1;
+}
+
+message ABAPObject {
+  int32  id          = 1;
+  string object_name = 2;
+  string object_type = 3;
+  string source_code = 4;
+  string status      = 5;
+}
+```
+
+The proto file lives in `services/*/proto/code_fetch.proto` and is compiled to `/app/generated/` during the Docker image build via `grpc_tools.protoc`. The generated files (`code_fetch_pb2.py`, `code_fetch_pb2_grpc.py`) are not committed to the repository — they are recreated deterministically from the `.proto` on every build.
 
 **Trade-off:** REST would be simpler. gRPC adds build-time proto compilation and a second port on code-fetch-service. For an internal call with a fixed schema that runs on every migration, the type safety and binary efficiency justify the overhead.
 
@@ -142,42 +165,105 @@ The domain chosen for this assignment is an **automated ABAP S/4HANA migration p
 
 ### 5.1 Dockerfiles
 
-All four services use the same base strategy. The choice is documented in each Dockerfile:
+All four services share the same base image strategy. Two representative Dockerfiles are shown below.
 
-```
-FROM python:3.12-slim
-```
-
-**Justification (applies to all four services):**
+**Base image justification (applies to all four services):**
 
 - `python:3.12-slim` strips documentation, test suites, and optional system packages while retaining `pip`, the full standard library, and C extension support.
 - It is **not** `python:3.12-alpine`: Alpine uses `musl libc` instead of `glibc`. Both `psycopg2-binary` and `pika` ship pre-built `glibc` wheels on PyPI; on Alpine these wheels fail to load, forcing a source build that requires `gcc`, `postgresql-dev`, and `musl-dev` — significantly increasing image size and build time.
 - It is **not** `python:3.12` (full image): the full image is ~700 MB larger and includes tools (Tkinter, IDLE, test suite) that are never needed in a containerised API process.
 
-Each Dockerfile:
-1. Sets `WORKDIR /app`
-2. Copies and installs `requirements.txt` as a separate layer (exploiting Docker layer caching — reinstall only when dependencies change)
-3. Copies application code
-4. For `code-fetch-service` and `migration-service`: compiles the gRPC proto contract into Python stubs:
-   ```dockerfile
-   RUN mkdir -p generated && \
-       python -m grpc_tools.protoc -I proto \
-           --python_out=generated --grpc_python_out=generated \
-           proto/code_fetch.proto
-   ```
-   The generated files (`code_fetch_pb2.py`, `code_fetch_pb2_grpc.py`) are written to `/app/generated/` and imported at runtime via `sys.path.insert(0, '/app/generated')`. They are not committed to the repository — they are recreated deterministically from the `.proto` file on every build.
-5. Exposes the service port(s) (`EXPOSE 8001 50051` for code-fetch-service, `EXPOSE 8003` for others)
-6. Starts with `uvicorn` on `0.0.0.0` so it binds to the container's network interface
+**code-fetch-service Dockerfile** (exposes both REST :8001 and gRPC :50051):
+
+```dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Compile .proto → Python stubs at build time.
+# Generated files are not committed to source — rebuilt deterministically on every image build.
+RUN mkdir -p generated && \
+    python -m grpc_tools.protoc \
+        -I proto \
+        --python_out=generated \
+        --grpc_python_out=generated \
+        proto/code_fetch.proto
+
+EXPOSE 8001 50051
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+```
+
+**migration-service Dockerfile** (gRPC client; also compiles stubs):
+
+```dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+RUN mkdir -p generated && \
+    python -m grpc_tools.protoc \
+        -I proto \
+        --python_out=generated \
+        --grpc_python_out=generated \
+        proto/code_fetch.proto
+
+EXPOSE 8003
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+```
+
+The `requirements.txt` layer is copied and installed before application code. This exploits Docker's layer cache: a code change does not invalidate the dependency layer, so rebuilds complete in seconds rather than minutes once the base image is cached. The analysis-service and notification-service Dockerfiles follow the same pattern without the proto compilation step.
 
 ### 5.2 Docker Compose
 
-`docker compose up --build` starts the entire application:
+`docker compose up --build` starts the entire application. The `migration-service` block illustrates all key Compose features:
 
-- **Health-based start order**: every service waits for its database (`condition: service_healthy`); migration-service and notification-service also wait for `rabbitmq: service_healthy` and for upstream application services. This prevents race conditions where a service starts before its dependency is ready.
-- **Named volumes**: `code-fetch-data`, `analysis-data`, `migration-data`, `notification-data` persist PostgreSQL data across container restarts.
-- **Shared network**: all containers join `abap-network` (bridge driver), enabling service discovery by container name.
-- **`.env.example`**: documents all required variables (`DB_USER`, `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS`, `DOCKER_USERNAME`). Developers copy this to `.env` before first run.
-- **Image tags**: each service image is tagged `1.0.0` and namespaced under `${DOCKER_USERNAME}` so the same `docker-compose.yml` works for both local builds and pushed registry references.
+```yaml
+migration-service:
+  build: ./services/migration-service
+  image: ${DOCKER_USERNAME:-myuser}/migration-service:1.0.0
+  container_name: migration-service
+  environment:
+    DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@migration-db:5432/migration_db
+    ANALYSIS_SERVICE_URL: http://analysis-service:8002
+    CODE_FETCH_SERVICE_URL: http://code-fetch-service:8001
+    CODE_FETCH_GRPC_HOST: code-fetch-service:50051
+    RABBITMQ_HOST: rabbitmq
+  depends_on:
+    migration-db:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+    code-fetch-service:
+      condition: service_healthy
+    analysis-service:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD-SHELL", "python -c \"import urllib.request;
+      urllib.request.urlopen('http://localhost:8003/health')\""]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+  networks:
+    - abap-network
+```
+
+- **Health-based start order**: `condition: service_healthy` on all four `depends_on` entries ensures migration-service only starts once its database, RabbitMQ, and both upstream services are ready. This prevents startup race conditions.
+- **Named volumes**: `code-fetch-data`, `analysis-data`, `migration-data`, `notification-data` persist PostgreSQL data across `docker compose down / up` cycles.
+- **Shared network**: all containers join `abap-network` (bridge), enabling service discovery by container name (e.g., `analysis-service:8002`).
+- **`.env.example`**: documents all required variables (`DB_USER`, `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS`, `DOCKER_USERNAME`). Developers run `cp .env.example .env` before the first build.
+- **Image tags**: `${DOCKER_USERNAME}/service-name:1.0.0` — the same tag used in Kubernetes manifests, so local Compose and cluster deploys reference identical images.
 
 ### 5.3 Registry
 
@@ -242,26 +328,83 @@ k8s/
 
 **Replicas for self-healing demo:** `migration-service` Deployment specifies `replicas: 2`. When one pod is deleted, the ReplicaSet controller immediately schedules a replacement to maintain the desired count.
 
+The full `migration-service` Deployment manifest is shown below — it demonstrates all required K8s features in one place:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: migration-service
+  namespace: abap-migration
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: migration-service
+  template:
+    metadata:
+      labels:
+        app: migration-service
+    spec:
+      containers:
+        - name: migration-service
+          image: ahona2003/migration-service:1.0.0
+          ports:
+            - containerPort: 8003
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql://$(DB_USER):$(DB_PASSWORD)@migration-db:5432/migration_db"
+            - name: ANALYSIS_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ANALYSIS_SERVICE_URL
+            - name: CODE_FETCH_GRPC_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: CODE_FETCH_GRPC_HOST
+            - name: RABBITMQ_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: RABBITMQ_HOST
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+```
+
 **ConfigMap and Secret:** Service URLs and RabbitMQ host are stored in `app-config` ConfigMap; database credentials and RabbitMQ credentials are stored in `db-secret` Secret (`stringData`). Pods reference these via `configMapKeyRef` and `secretKeyRef` — credentials are never hardcoded in Deployment specs.
 
 **Environment variable ordering (K8s substitution rule):** `DB_USER` and `DB_PASSWORD` are defined before `DATABASE_URL` in each `env` block. Kubernetes' `$(VAR_NAME)` substitution only resolves variables declared earlier in the same container spec.
 
 **Liveness and Readiness Probes:** Every application container probes `/health` via HTTP GET. The readiness probe gates traffic (Kubernetes will not send requests to a pod whose readiness probe fails), and the liveness probe triggers a container restart if it fails repeatedly.
-
-```yaml
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 8003
-  initialDelaySeconds: 15
-  periodSeconds: 20
-readinessProbe:
-  httpGet:
-    path: /health
-    port: 8003
-  initialDelaySeconds: 10
-  periodSeconds: 10
-```
 
 **Resource requests and limits:** All containers specify `requests` (scheduler packing) and `limits` (OOM kill threshold) for both CPU and memory. Example for application services: `requests: {memory: 128Mi, cpu: 100m}`, `limits: {memory: 256Mi, cpu: 500m}`.
 
